@@ -1,0 +1,7 @@
+data/raw/
+data/processed/
+data/download_status.rds
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
