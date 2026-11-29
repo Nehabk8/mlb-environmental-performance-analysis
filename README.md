@@ -1,7 +1,6 @@
 
 # Environmental Influences on MLB Performance
 
-DS5110 — Essentials of Data Science
 
 ## Dataset
 
