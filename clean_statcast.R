@@ -22,20 +22,14 @@
 # ============================================================
 
 
-# ------------------------------------------------------------
 # 1. Load Required Libraries
-# ------------------------------------------------------------
-
 # Install packages if not already installed.
 # install.packages("tidyverse")
 
 library(tidyverse)
 
 
-# ------------------------------------------------------------
 # 2. Create Directory for Processed Data
-# ------------------------------------------------------------
-
 # Create the output directory if it does not exist.
 
 dir.create(
@@ -45,47 +39,35 @@ dir.create(
 )
 
 
-# ------------------------------------------------------------
 # 3. Identify Raw Statcast Files
-# ------------------------------------------------------------
 
-# Locate daily datasets from the 2021-2025 seasons.
-
+#Locate daily datasets from the 2021-2025 seasons.
 raw_files <- list.files(
   "data/raw",
   pattern = "^statcast_202[1-5]-[0-9]{2}-[0-9]{2}\\.rds$",
   full.names = TRUE
 )
 
-# Stop if no raw datasets are available.
-
+#Stop if no raw datasets are available.
 if (length(raw_files) == 0) {
   stop("No Statcast RDS files found in data/raw/")
 }
 
 # Display the number of available files.
-
 cat("Raw files found:", length(raw_files), "\n")
 
-
-# ------------------------------------------------------------
 # 4. Define Seasons and Validation Storage
-# ------------------------------------------------------------
+
 
 # Process each season independently to reduce memory usage.
-
 seasons <- 2021:2025
 
 # Store season-level data quality summaries.
-
 validation_results <- list()
 
 
 
-# ------------------------------------------------------------
 # 5. Clean and Combine Daily Statcast Data
-# ------------------------------------------------------------
-
 for (season in seasons) {
   
   message("Processing season: ", season)
@@ -105,7 +87,6 @@ for (season in seasons) {
   }
   
   # Read daily datasets and standardize variable types.
-  
   season_data <- purrr::map(
     season_files,
     function(f) {
@@ -131,8 +112,7 @@ for (season in seasons) {
         return(NULL)
       }
       
-      # Standardize data types before combining files.
-      
+      # Standardize data types before combining files.   
       d <- d %>%
         mutate(
           pitch_type = as.character(pitch_type),
@@ -164,9 +144,8 @@ for (season in seasons) {
   
   season_data <- dplyr::bind_rows(season_data)
   
-  # ----------------------------------------------------------
+
   # 6. Validate Cleaned Season Data
-  # ----------------------------------------------------------
   
   total_rows <- nrow(season_data)
   total_columns <- ncol(season_data)
@@ -221,11 +200,8 @@ for (season in seasons) {
     non_regular_records = non_regular,
     duplicate_pitch_keys = duplicate_pitches
   )
-  
-  # ----------------------------------------------------------
-  # 7. Save Cleaned Season Data
-  # ----------------------------------------------------------
-  
+
+  # 7. Save Cleaned Season Data  
   output_file <- file.path(
     "data/processed",
     paste0("statcast_clean_", season, ".rds")
@@ -251,12 +227,9 @@ for (season in seasons) {
 
 
 
-# ------------------------------------------------------------
 # 8. Summarize Data Quality Across Seasons
-# ------------------------------------------------------------
 
 # Combine validation results into one summary table.
-
 validation_summary <- dplyr::bind_rows(
   validation_results
 )
@@ -268,16 +241,13 @@ print(
 )
 
 # Save validation results for reproducibility.
-
 write_csv(
   validation_summary,
   "data/processed/cleaning_validation_summary.csv"
 )
 
 
-# ------------------------------------------------------------
 # 9. Confirm Processed Files
-# ------------------------------------------------------------
 
 processed_files <- list.files(
   "data/processed",
