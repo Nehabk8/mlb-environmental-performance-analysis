@@ -15,21 +15,15 @@
 # Downloaded datasets are stored in data/raw/ as RDS files.
 # ============================================================
 
-
-# ------------------------------------------------------------
 # 1. Load Required Libraries
-# ------------------------------------------------------------
 
 # Install packages if not already installed
 # install.packages(c("baseballr", "tidyverse"))
-
 library(baseballr)
 library(tidyverse)
 
 
-# ------------------------------------------------------------
 # 2. Data Retrieval and Export Limit Testing
-# ------------------------------------------------------------
 
 # A multi-day Statcast query can exceed Baseball Savant's
 # 25,000-row CSV export limit, resulting in truncated data.
@@ -47,10 +41,7 @@ library(tidyverse)
 # dim(statcast_test)
 # View(statcast_test)
 
-
-# ------------------------------------------------------------
 # 3. Create Directory for Raw Data
-# ------------------------------------------------------------
 
 # Store downloaded datasets in the project's data/raw folder.
 # Existing directories are preserved.
@@ -62,13 +53,9 @@ dir.create(
 )
 
 
-
-# ------------------------------------------------------------
 # 4. Define Data Collection Period
-# ------------------------------------------------------------
 
 # Define regular-season calendar windows for 2021-2025.
-
 season_ranges <- data.frame(
   year = 2021:2025,
   start = as.Date(c(
@@ -88,7 +75,6 @@ season_ranges <- data.frame(
 )
 
 # Generate daily dates across all five seasons.
-
 dates <- as.Date(unlist(
   Map(
     function(start, end) {
@@ -101,14 +87,9 @@ dates <- as.Date(unlist(
 
 
 
-
-
-# ------------------------------------------------------------
 # 5. Daily Data Collection to Prevent Truncation
-# ------------------------------------------------------------
 
 # Retrieve pitch-level Statcast data for each date.
-#
 # The download process:
 # - Requests one day at a time.
 # - Preserves all variables returned by Statcast.
@@ -142,7 +123,7 @@ for (day in as.character(dates)) {
   
   # Retry failed or invalid downloads.
   for (attempt in seq_len(max_attempts)) {
-    
+
     message(
       "Downloading ", day,
       " (attempt ", attempt, "/", max_attempts, ")"
@@ -250,12 +231,9 @@ if (length(empty_dates) > 0) {
 }
 
 
-# ------------------------------------------------------------
 # 6. Validate Downloaded Files and Record Counts
-# ------------------------------------------------------------
 
 # Identify saved daily datasets from the 2021-2025 seasons.
-
 files <- list.files(
   "data/raw",
   pattern = "^statcast_202[1-5]-[0-9]{2}-[0-9]{2}\\.rds$",
@@ -275,9 +253,7 @@ total_records <- sum(
 
 print(total_records)
 
-
 # Verify that every requested date has a saved dataset.
-
 expected_files <- file.path(
   "data/raw",
   paste0("statcast_", as.character(dates), ".rds")
@@ -297,11 +273,9 @@ if (length(missing_files) > 0) {
 }
 
 
-# ------------------------------------------------------------
 # 7. Inspect Statcast Variables
-# ------------------------------------------------------------
 
-# Load one saved dataset to inspect its structure.
+#Load one saved dataset to inspect its structure.
 
 if (length(files) > 0) {
   
@@ -318,9 +292,7 @@ if (length(files) > 0) {
 }
 
 
-# ------------------------------------------------------------
 # 8. Review Failed Downloads
-# ------------------------------------------------------------
 
 # Display the dates that encountered download errors.
 
@@ -337,13 +309,9 @@ if (length(failed_dates) > 0) {
 }
 
 
-
-
-# ------------------------------------------------------------
 # 9. Validate Statcast Data
-# ------------------------------------------------------------
 
-# Read all saved Statcast files from 2021-2025.
+#Read all saved Statcast files from 2021-2025.
 
 validation <- purrr::map_dfr(files, function(f) {
   
@@ -394,4 +362,3 @@ files_to_review <- validation %>%
   )
 
 print(files_to_review, n = Inf)
-
