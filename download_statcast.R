@@ -48,9 +48,7 @@ library(tidyverse)
 # View(statcast_test)
 
 
-# ------------------------------------------------------------
 # 3. Create Directory for Raw Data
-# ------------------------------------------------------------
 
 # Store downloaded datasets in the project's data/raw folder.
 # Existing directories are preserved.
@@ -62,13 +60,9 @@ dir.create(
 )
 
 
-
-# ------------------------------------------------------------
 # 4. Define Data Collection Period
-# ------------------------------------------------------------
 
 # Define regular-season calendar windows for 2021-2025.
-
 season_ranges <- data.frame(
   year = 2021:2025,
   start = as.Date(c(
@@ -100,12 +94,7 @@ dates <- as.Date(unlist(
 ))
 
 
-
-
-
-# ------------------------------------------------------------
 # 5. Daily Data Collection to Prevent Truncation
-# ------------------------------------------------------------
 
 # Retrieve pitch-level Statcast data for each date.
 #
@@ -225,7 +214,6 @@ for (day in as.character(dates)) {
 }
 
 # Save download information for inspection.
-
 download_status <- list(
   failed_dates = failed_dates,
   empty_dates = empty_dates
@@ -250,12 +238,9 @@ if (length(empty_dates) > 0) {
 }
 
 
-# ------------------------------------------------------------
 # 6. Validate Downloaded Files and Record Counts
-# ------------------------------------------------------------
 
 # Identify saved daily datasets from the 2021-2025 seasons.
-
 files <- list.files(
   "data/raw",
   pattern = "^statcast_202[1-5]-[0-9]{2}-[0-9]{2}\\.rds$",
@@ -277,7 +262,6 @@ print(total_records)
 
 
 # Verify that every requested date has a saved dataset.
-
 expected_files <- file.path(
   "data/raw",
   paste0("statcast_", as.character(dates), ".rds")
@@ -297,9 +281,7 @@ if (length(missing_files) > 0) {
 }
 
 
-# ------------------------------------------------------------
 # 7. Inspect Statcast Variables
-# ------------------------------------------------------------
 
 # Load one saved dataset to inspect its structure.
 
@@ -317,10 +299,7 @@ if (length(files) > 0) {
   print(head(sample_data))
 }
 
-
-# ------------------------------------------------------------
 # 8. Review Failed Downloads
-# ------------------------------------------------------------
 
 # Display the dates that encountered download errors.
 
@@ -338,13 +317,10 @@ if (length(failed_dates) > 0) {
 
 
 
-
-# ------------------------------------------------------------
 # 9. Validate Statcast Data
-# ------------------------------------------------------------
+
 
 # Read all saved Statcast files from 2021-2025.
-
 validation <- purrr::map_dfr(files, function(f) {
   
   d <- readRDS(f)
@@ -370,7 +346,6 @@ validation <- purrr::map_dfr(files, function(f) {
 })
 
 # Summarize downloaded files and records.
-
 validation_summary <- validation %>%
   summarise(
     total_files = n(),
@@ -394,4 +369,5 @@ files_to_review <- validation %>%
   )
 
 print(files_to_review, n = Inf)
+
 

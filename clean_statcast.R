@@ -22,22 +22,12 @@
 # ============================================================
 
 
-# ------------------------------------------------------------
 # 1. Load Required Libraries
-# ------------------------------------------------------------
-
-# Install packages if not already installed.
-# install.packages("tidyverse")
-
 library(tidyverse)
 
-
-# ------------------------------------------------------------
 # 2. Create Directory for Processed Data
-# ------------------------------------------------------------
 
 # Create the output directory if it does not exist.
-
 dir.create(
   "data/processed",
   recursive = TRUE,
@@ -45,12 +35,10 @@ dir.create(
 )
 
 
-# ------------------------------------------------------------
 # 3. Identify Raw Statcast Files
-# ------------------------------------------------------------
+
 
 # Locate daily datasets from the 2021-2025 seasons.
-
 raw_files <- list.files(
   "data/raw",
   pattern = "^statcast_202[1-5]-[0-9]{2}-[0-9]{2}\\.rds$",
@@ -68,9 +56,7 @@ if (length(raw_files) == 0) {
 cat("Raw files found:", length(raw_files), "\n")
 
 
-# ------------------------------------------------------------
 # 4. Define Seasons and Validation Storage
-# ------------------------------------------------------------
 
 # Process each season independently to reduce memory usage.
 
@@ -82,9 +68,7 @@ validation_results <- list()
 
 
 
-# ------------------------------------------------------------
 # 5. Clean and Combine Daily Statcast Data
-# ------------------------------------------------------------
 
 for (season in seasons) {
   
@@ -164,9 +148,8 @@ for (season in seasons) {
   
   season_data <- dplyr::bind_rows(season_data)
   
-  # ----------------------------------------------------------
+
   # 6. Validate Cleaned Season Data
-  # ----------------------------------------------------------
   
   total_rows <- nrow(season_data)
   total_columns <- ncol(season_data)
@@ -222,9 +205,8 @@ for (season in seasons) {
     duplicate_pitch_keys = duplicate_pitches
   )
   
-  # ----------------------------------------------------------
+
   # 7. Save Cleaned Season Data
-  # ----------------------------------------------------------
   
   output_file <- file.path(
     "data/processed",
@@ -249,14 +231,9 @@ for (season in seasons) {
   gc()
 }
 
-
-
-# ------------------------------------------------------------
 # 8. Summarize Data Quality Across Seasons
-# ------------------------------------------------------------
 
 # Combine validation results into one summary table.
-
 validation_summary <- dplyr::bind_rows(
   validation_results
 )
@@ -268,16 +245,13 @@ print(
 )
 
 # Save validation results for reproducibility.
-
 write_csv(
   validation_summary,
   "data/processed/cleaning_validation_summary.csv"
 )
 
 
-# ------------------------------------------------------------
 # 9. Confirm Processed Files
-# ------------------------------------------------------------
 
 processed_files <- list.files(
   "data/processed",
