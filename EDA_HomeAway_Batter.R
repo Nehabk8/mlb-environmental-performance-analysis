@@ -1,10 +1,11 @@
 # EDA 2 (visuals)
 # DS 5110 - Environmental Influences on MLB Performance
 # Script: home_away_outcomes.R
-# Compares home vs. away batter outcomes, 2021-2025:
-#   A. Batted-ball distance (raw and contact-adjusted)
-#   B. Strikeout rate (by season, inning, and ballpark)
-#   C. Outcome mix, plate discipline, contact quality, wOBA vs. xwOBA, HR spray
+# Compares home vs. away batter outcomes, 2021-2025: batted-ball distance,
+# strikeout rate, outcome mix, plate discipline, contact quality,
+# wOBA vs. xwOBA, and home run spray charts.
+# Box plots are used where the spread across balls or batters is meaningful;
+# the white diamond in each box marks the mean.
 # Input:  data/processed/statcast_clean_<year>.rds
 # Output: output/figures/home_away/*.png, output/home_away_summary.csv,
 #         output/home_away_tests.csv
@@ -28,7 +29,19 @@ add_rate_ci <- function(df) {
   df %>% mutate(rate = x / n, se = sqrt(rate * (1 - rate) / n),
                 lo = rate - 1.96 * se, hi = rate + 1.96 * se)}
 
-# 1. Event definitions
+# Shared box-plot layers: dodged boxes by home/away plus a white mean diamond.
+box_layers <- function(show_outliers = TRUE) {
+  list(geom_boxplot(width = 0.6, position = position_dodge(0.75),
+                    outlier.shape = if (show_outliers) 19 else NA,
+                    outlier.alpha = 0.2, outlier.size = 0.6),
+       stat_summary(aes(group = batting_context), fun = mean, geom = "point",
+                    shape = 23, size = 2.2, fill = "white", position = position_dodge(0.75)),
+       scale_fill_manual(values = context_colors))}
+
+# Rate only when the denominator is large enough to be meaningful.
+rate_or_na <- function(x, n, min_n) if_else(n >= min_n, x / n, NA_real_)
+
+# Event definitions
 strikeout_events <- c("strikeout", "strikeout_double_play")
 walk_events <- c("walk", "intent_walk")
 # Events that did not end the batter's plate appearance.
@@ -45,14 +58,14 @@ swing_descriptions <- c("hit_into_play", "foul", "foul_tip", "foul_bunt",
 whiff_descriptions <- c("swinging_strike", "swinging_strike_blocked",
                         "missed_bunt", "swinging_pitchout")
 
-# 2. Load and reduce each season (memory-safe)
+# Load and reduce each season (memory-safe)
 processed_files <- sort(list.files("data/processed",
                                    pattern = "^statcast_clean_202[1-5]\\.rds$",
                                    full.names = TRUE))
 if (length(processed_files) == 0) {
   stop("No cleaned RDS files in data/processed/. Check getwd() and run clean_statcast.R first.")}
 
-required_cols <- c("game_year", "home_team", "inning", "inning_topbot", "stand",
+required_cols <- c("game_date", "game_year", "home_team", "batter", "inning", "inning_topbot", "stand",
                    "events", "description", "zone", "type", "bb_type", "launch_speed",
                    "launch_angle", "hit_distance_sc", "woba_value", "woba_denom")
 optional_cols <- c("launch_speed_angle", "hc_x", "hc_y", "estimated_woba_using_speedangle")
@@ -77,24 +90,25 @@ season_tables <- map(processed_files, function(f) {
   
   pa <- d %>%
     filter(!is.na(events), !str_detect(events, non_pa_pattern)) %>%
-    select(game_year, home_team, batting_context, inning, stand, events, woba_value, woba_denom)
+    select(game_date, game_year, home_team, batter, batting_context, inning, stand, events,
+           woba_value, woba_denom)
   
   # Balls in play only (type "X"); fouls excluded.
   bip <- d %>%
     filter(type == "X") %>%
-    select(game_year, home_team, batting_context, stand, events, bb_type, launch_speed,
+    select(game_date, game_year, batter, batting_context, stand, events, bb_type, launch_speed,
            launch_angle, launch_speed_angle, hit_distance_sc, hc_x, hc_y, woba_value,
            estimated_woba_using_speedangle)
   
+  # Plate discipline counts per batter-season and home/away.
   discipline <- d %>%
     mutate(is_swing = description %in% swing_descriptions,
            is_whiff = description %in% whiff_descriptions,
            in_zone = zone %in% 1:9, out_zone = zone %in% 11:14) %>%
-    group_by(game_year, batting_context) %>%
+    group_by(game_year, batter, batting_context) %>%
     summarise(swings = sum(is_swing), whiffs = sum(is_whiff),
               zone_pitches = sum(in_zone), zone_swings = sum(in_zone & is_swing),
-              chase_opps = sum(out_zone), chases = sum(out_zone & is_swing),
-              .groups = "drop")
+              chase_opps = sum(out_zone), chases = sum(out_zone & is_swing), .groups = "drop")
   
   rm(d); gc()
   list(pa = pa, bip = bip, discipline = discipline)})
@@ -120,7 +134,7 @@ pa <- pa %>%
 
 cat("Plate appearances:", nrow(pa), "\nBalls in play:", nrow(bip), "\n")
 
-# 3. Overall home vs. away summary
+# Overall home vs. away summary
 overall_summary <- pa %>%
   group_by(batting_context) %>%
   summarise(plate_appearances = n(),
@@ -133,10 +147,10 @@ overall_summary <- pa %>%
 print(overall_summary, width = Inf)
 write_csv(overall_summary, "output/home_away_summary.csv")
 
-# A. HITTING DISTANCE
+# HITTING DISTANCE
 
-# A1. Distance distributions for fly balls and line drives
-p_a1 <- bip %>%
+# Distance distributions for fly balls and line drives
+p_density <- bip %>%
   filter(bb_type %in% c("fly_ball", "line_drive"), !is.na(hit_distance_sc)) %>%
   mutate(bb_type = recode(bb_type, fly_ball = "Fly balls", line_drive = "Line drives")) %>%
   ggplot(aes(x = hit_distance_sc, fill = batting_context)) +
@@ -145,31 +159,23 @@ p_a1 <- bip %>%
   scale_fill_manual(values = context_colors) +
   labs(title = "Batted-Ball Distance: Home vs. Away Batters (2021-2025)",
        x = "Projected Distance (ft)", y = "Density", fill = "Batting")
-save_plot(p_a1, "A1_distance_density")
+save_plot(p_density, "distance_density")
 
-# A2. Mean distance by batted-ball type
-distance_by_type <- bip %>%
+# Distance by batted-ball type (box plot of every ball in play)
+p_dist <- bip %>%
   filter(!is.na(hit_distance_sc), !is.na(bb_type)) %>%
-  group_by(bb_type, batting_context) %>%
-  summarise(n = n(), mean_distance = mean(hit_distance_sc),
-            se = sd(hit_distance_sc) / sqrt(n), .groups = "drop")
-print(distance_by_type)
+  mutate(bb_type = factor(str_to_title(str_replace(bb_type, "_", " ")),
+                          levels = c("Ground Ball", "Line Drive", "Fly Ball", "Popup"))) %>%
+  ggplot(aes(x = bb_type, y = hit_distance_sc, fill = batting_context)) +
+  box_layers(show_outliers = FALSE) +
+  labs(title = "Projected Distance by Batted-Ball Type",
+       x = NULL, y = "Projected Distance (ft)", fill = "Batting")
+save_plot(p_dist, "distance_by_bb_type")
 
-p_a2 <- distance_by_type %>%
-  mutate(bb_type = str_to_title(str_replace(bb_type, "_", " "))) %>%
-  ggplot(aes(x = bb_type, y = mean_distance, fill = batting_context)) +
-  geom_col(position = position_dodge(0.8), width = 0.7) +
-  geom_errorbar(aes(ymin = mean_distance - 1.96 * se, ymax = mean_distance + 1.96 * se),
-                position = position_dodge(0.8), width = 0.2) +
-  scale_fill_manual(values = context_colors) +
-  labs(title = "Mean Projected Distance by Batted-Ball Type",
-       subtitle = "Error bars show 95% confidence intervals",
-       x = NULL, y = "Mean Distance (ft)", fill = "Batting")
-save_plot(p_a2, "A2_distance_by_bb_type")
-
-# A3. Contact-adjusted distance ("carry"): each ball's distance minus the
-# mean for balls at the same exit velocity and launch angle (2-unit bins)
-# in the same season. Positive = farther than typical for how it was hit.
+# Contact-adjusted distance ("carry"): each ball's distance minus the mean
+# for balls at the same exit velocity and launch angle (2-unit bins) in the
+# same season, for launch angles of 10-50 degrees. Positive = farther than
+# typical for how it was hit.
 carry <- bip %>%
   filter(!is.na(hit_distance_sc), !is.na(launch_speed), !is.na(launch_angle),
          between(launch_angle, 10, 50)) %>%
@@ -179,7 +185,7 @@ carry <- bip %>%
   ungroup() %>%
   filter(n_bin >= 20)
 
-p_a3 <- carry %>%
+p_carry <- carry %>%
   group_by(game_year, batting_context) %>%
   summarise(n = n(), mean_resid = mean(dist_resid),
             se = sd(dist_resid) / sqrt(n), .groups = "drop") %>%
@@ -189,33 +195,26 @@ p_a3 <- carry %>%
                   position = position_dodge(0.4)) +
   scale_color_manual(values = context_colors) +
   labs(title = "Contact-Adjusted Distance: Home vs. Away",
-       subtitle = "Distance relative to balls with the same exit velocity and launch angle (10-50 deg)",
        x = "Season", y = "Distance Residual (ft)", color = "Batting")
-save_plot(p_a3, "A3_contact_adjusted_distance")
+save_plot(p_carry, "contact_adjusted_distance")
 
-# B. STRIKEOUTS
+# STRIKEOUTS
 
-# B1. Strikeout rate by season
-k_by_season <- pa %>%
-  group_by(game_year, batting_context) %>%
-  summarise(x = sum(is_k), n = n(), .groups = "drop") %>%
-  add_rate_ci()
-print(k_by_season)
+# Strikeout rate per batter-season (100+ PAs at home or on the road)
+p_k_season <- pa %>%
+  group_by(game_year, batter, batting_context) %>%
+  summarise(n_pa = n(), k_rate = mean(is_k), .groups = "drop") %>%
+  filter(n_pa >= 100) %>%
+  ggplot(aes(x = factor(game_year), y = k_rate, fill = batting_context)) +
+  box_layers() +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(title = "Batter Strikeout Rates: Home vs. Away",
+       x = "Season", y = "K%", fill = "Batting")
+save_plot(p_k_season, "k_rate_by_season")
 
-p_b1 <- k_by_season %>%
-  ggplot(aes(x = factor(game_year), y = rate, color = batting_context, group = batting_context)) +
-  geom_line(position = position_dodge(0.3)) +
-  geom_pointrange(aes(ymin = lo, ymax = hi), position = position_dodge(0.3)) +
-  scale_color_manual(values = context_colors) +
-  scale_y_continuous(labels = scales::label_percent(accuracy = 0.1)) +
-  labs(title = "Strikeout Rate: Home vs. Away Batters",
-       subtitle = "Strikeouts per plate appearance, 95% confidence intervals",
-       x = "Season", y = "K%", color = "Batting")
-save_plot(p_b1, "B1_k_rate_by_season")
-
-# B2. Strikeout rate by inning. The home team doesn't bat in the bottom
-# of the 9th when leading, so 9th-inning home PAs are a selected sample.
-p_b2 <- pa %>%
+# Strikeout rate by inning. The home team doesn't bat in the bottom of the
+# 9th when leading, so 9th-inning home PAs are a selected sample.
+p_k_inning <- pa %>%
   filter(inning <= 9) %>%
   group_by(inning, batting_context) %>%
   summarise(x = sum(is_k), n = n(), .groups = "drop") %>%
@@ -228,23 +227,20 @@ p_b2 <- pa %>%
   scale_fill_manual(values = context_colors) +
   scale_y_continuous(labels = scales::label_percent(accuracy = 0.1)) +
   labs(title = "Strikeout Rate by Inning",
-       subtitle = "Bottom-9th home PAs only occur when the home team is tied or trailing",
        x = "Inning", y = "K%", color = "Batting", fill = "Batting")
-save_plot(p_b2, "B2_k_rate_by_inning")
+save_plot(p_k_inning, "k_rate_by_inning")
 
-# B3. Home-minus-away K% gap at each ballpark. Positive = home batters
-# strike out more than visitors there. Mixes home-field effects with the
-# home roster's own strikeout tendencies.
-k_by_park <- pa %>%
+# Home-minus-away K% gap at each ballpark. Positive = home batters strike
+# out more than visitors there. Mixes home-field effects with the home
+# roster's own strikeout tendencies.
+p_k_park <- pa %>%
   group_by(home_team, batting_context) %>%
   summarise(x = sum(is_k), n = n(), .groups = "drop") %>%
   add_rate_ci() %>%
   select(home_team, batting_context, rate, se) %>%
   pivot_wider(names_from = batting_context, values_from = c(rate, se)) %>%
   mutate(gap_pp = (rate_Home - rate_Away) * 100,
-         gap_se = sqrt(se_Home^2 + se_Away^2) * 100)
-
-p_b3 <- k_by_park %>%
+         gap_se = sqrt(se_Home^2 + se_Away^2) * 100) %>%
   ggplot(aes(x = reorder(home_team, gap_pp), y = gap_pp, fill = gap_pp > 0)) +
   geom_col(show.legend = FALSE) +
   geom_errorbar(aes(ymin = gap_pp - 1.96 * gap_se, ymax = gap_pp + 1.96 * gap_se), width = 0.3) +
@@ -252,13 +248,13 @@ p_b3 <- k_by_park %>%
   coord_flip() +
   scale_fill_manual(values = c(`TRUE` = "#D1495B", `FALSE` = "#1B6CA8")) +
   labs(title = "Home-Minus-Away Strikeout Rate by Ballpark (2021-2025)",
-       subtitle = "Positive: home batters strike out more often than visitors at that park",
        x = "Home Ballpark", y = "K% Gap (percentage points)")
-save_plot(p_b3, "B3_k_gap_by_park", width = 7, height = 9)
+save_plot(p_k_park, "k_gap_by_park", width = 7, height = 9)
 
-# C. OTHER BATTER OUTCOMES
+# OTHER BATTER OUTCOMES
 
-# C1. How plate appearances end: home minus away
+# How plate appearances end: home minus away share of PAs.
+# Blue = more common for home batters; red = more common for visitors.
 outcome_diff <- pa %>%
   count(batting_context, outcome) %>%
   group_by(batting_context) %>%
@@ -271,7 +267,7 @@ outcome_diff <- pa %>%
                               share_Away * (1 - share_Away) / n_pa_Away))
 print(outcome_diff, width = Inf)
 
-p_c1 <- outcome_diff %>%
+p_outcomes <- outcome_diff %>%
   ggplot(aes(x = fct_rev(outcome), y = diff_pp, fill = diff_pp > 0)) +
   geom_col(show.legend = FALSE) +
   geom_errorbar(aes(ymin = diff_pp - 1.96 * se_pp, ymax = diff_pp + 1.96 * se_pp), width = 0.3) +
@@ -279,48 +275,44 @@ p_c1 <- outcome_diff %>%
   coord_flip() +
   scale_fill_manual(values = c(`TRUE` = "#1B6CA8", `FALSE` = "#D1495B")) +
   labs(title = "How Plate Appearances End: Home Minus Away",
-       subtitle = "Blue = more common for home batters; red = more common for visitors",
        x = NULL, y = "Difference in Share of PAs (percentage points)")
-save_plot(p_c1, "C1_outcome_mix_difference")
+save_plot(p_outcomes, "outcome_mix_difference")
 
-# Shared layout for the rate-by-season plots (C2, C3)
-rate_plot <- function(df, title) {
-  ggplot(df, aes(x = factor(game_year), y = rate, color = batting_context)) +
-    geom_pointrange(aes(ymin = lo, ymax = hi), position = position_dodge(0.4)) +
+# Shared layout for batter-season box plots by season
+season_box <- function(df, title) {
+  ggplot(df, aes(x = factor(game_year), y = value, fill = batting_context)) +
+    box_layers() +
     facet_wrap(~ metric, ncol = 1, scales = "free_y") +
-    scale_color_manual(values = context_colors) +
-    scale_y_continuous(labels = scales::label_percent(accuracy = 0.1)) +
-    labs(title = title, x = "Season", y = NULL, color = "Batting")}
+    scale_y_continuous(labels = scales::label_percent()) +
+    labs(title = title, x = "Season", y = NULL, fill = "Batting")}
 
-rate_rows <- function(df, metric, num, den) {
-  df %>% transmute(game_year, batting_context, metric = metric, x = {{ num }}, n = {{ den }})}
+# Plate discipline per batter-season
+discipline_long <- discipline %>%
+  transmute(game_year, batting_context,
+            `Chase rate (swings at pitches outside zone)` = rate_or_na(chases, chase_opps, 150),
+            `Zone swing rate` = rate_or_na(zone_swings, zone_pitches, 150),
+            `Whiff rate (misses per swing)` = rate_or_na(whiffs, swings, 100)) %>%
+  pivot_longer(-c(game_year, batting_context), names_to = "metric", values_to = "value") %>%
+  filter(!is.na(value))
+save_plot(season_box(discipline_long, "Plate Discipline: Home vs. Away Batters"),
+          "plate_discipline", width = 8, height = 9)
 
-# C2. Plate discipline: chase, zone swing, and whiff rates
-discipline_long <- bind_rows(
-  rate_rows(discipline, "Chase rate (swings at pitches outside zone)", chases, chase_opps),
-  rate_rows(discipline, "Zone swing rate", zone_swings, zone_pitches),
-  rate_rows(discipline, "Whiff rate (misses per swing)", whiffs, swings)) %>%
-  add_rate_ci()
-save_plot(rate_plot(discipline_long, "Plate Discipline: Home vs. Away Batters"),
-          "C2_plate_discipline", width = 8, height = 9)
+# Contact quality per batter-season (50+ balls in play)
+contact_long <- bip %>%
+  group_by(game_year, batter, batting_context) %>%
+  summarise(n_bip = n(),
+            `Hard-hit rate (95+ mph)` = mean(launch_speed >= 95, na.rm = TRUE),
+            `Barrel rate` = mean(launch_speed_angle == 6, na.rm = TRUE),
+            .groups = "drop") %>%
+  filter(n_bip >= 50) %>%
+  select(-batter, -n_bip) %>%
+  pivot_longer(-c(game_year, batting_context), names_to = "metric", values_to = "value") %>%
+  filter(is.finite(value))
+save_plot(season_box(contact_long, "Contact Quality on Balls in Play: Home vs. Away"),
+          "contact_quality", width = 8, height = 7)
 
-# C3. Contact quality: hard-hit and barrel rates
-contact_long <- bind_rows(
-  bip %>% filter(!is.na(launch_speed)) %>%
-    group_by(game_year, batting_context) %>%
-    summarise(x = sum(launch_speed >= 95), n = n(), .groups = "drop") %>%
-    mutate(metric = "Hard-hit rate (95+ mph)"),
-  bip %>% filter(!is.na(launch_speed_angle)) %>%
-    group_by(game_year, batting_context) %>%
-    summarise(x = sum(launch_speed_angle == 6), n = n(), .groups = "drop") %>%
-    mutate(metric = "Barrel rate")) %>%
-  filter(n > 0) %>%
-  add_rate_ci()
-save_plot(rate_plot(contact_long, "Contact Quality on Balls in Play: Home vs. Away"),
-          "C3_contact_quality", width = 8, height = 7)
-
-# C4. wOBA - xwOBA on contact. Positive = more value than exit velocity
-# and launch angle predict (park, defense, luck).
+# wOBA - xwOBA on contact. Positive = more value than exit velocity and
+# launch angle predict (park, defense, luck).
 woba_resid_by_season <- bip %>%
   filter(!is.na(woba_value), !is.na(estimated_woba_using_speedangle)) %>%
   mutate(resid = woba_value - estimated_woba_using_speedangle) %>%
@@ -328,19 +320,18 @@ woba_resid_by_season <- bip %>%
   summarise(n = n(), mean_resid = mean(resid), se = sd(resid) / sqrt(n), .groups = "drop")
 
 if (nrow(woba_resid_by_season) > 0) {
-  p_c4 <- woba_resid_by_season %>%
+  p_woba <- woba_resid_by_season %>%
     ggplot(aes(x = factor(game_year), y = mean_resid, color = batting_context)) +
     geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
     geom_pointrange(aes(ymin = mean_resid - 1.96 * se, ymax = mean_resid + 1.96 * se),
                     position = position_dodge(0.4)) +
     scale_color_manual(values = context_colors) +
     labs(title = "Realized vs. Expected wOBA on Contact",
-         subtitle = "Mean (wOBA - xwOBA) on balls in play",
          x = "Season", y = "wOBA - xwOBA", color = "Batting")
-  save_plot(p_c4, "C4_woba_minus_xwoba")}
+  save_plot(p_woba, "woba_minus_xwoba")}
 
-# C5. Home run spray charts. hc_x/hc_y are image coordinates; converted
-# to approximate feet with home plate at (0, 0).
+# Home run spray charts. hc_x/hc_y are image coordinates; converted to
+# approximate feet with home plate at (0, 0).
 hr_spray <- bip %>%
   filter(events == "home_run", !is.na(hc_x), !is.na(hc_y)) %>%
   mutate(x_ft = 2.5 * (hc_x - 125.42), y_ft = 2.5 * (198.27 - hc_y),
@@ -348,7 +339,7 @@ hr_spray <- bip %>%
 foul_lines <- tibble(x = 0, y = 0, xend = c(-250, 250), yend = c(250, 250))
 
 if (nrow(hr_spray) > 0) {
-  p_c5 <- hr_spray %>%
+  p_spray <- hr_spray %>%
     ggplot(aes(x = x_ft, y = y_ft)) +
     geom_segment(data = foul_lines, aes(x = x, y = y, xend = xend, yend = yend),
                  inherit.aes = FALSE, color = "grey60") +
@@ -358,10 +349,9 @@ if (nrow(hr_spray) > 0) {
     coord_fixed() +
     labs(title = "Home Run Landing Spots: Home vs. Away (2021-2025)",
          x = "Feet from center line", y = "Feet from home plate")
-  save_plot(p_c5, "C5_hr_spray_chart", width = 8, height = 8)}
+  save_plot(p_spray, "hr_spray_chart", width = 8, height = 8)}
 
-# 4. Statistical tests (Home minus Away). With this many PAs even tiny
-# differences are "significant," so focus on effect size and intervals.
+# Statistical tests (Home minus Away). 
 k_counts <- function(df) {
   df %>% group_by(batting_context) %>% summarise(x = sum(is_k), n = n(), .groups = "drop")}
 k_tab <- k_counts(pa)
@@ -383,3 +373,69 @@ print(home_away_tests, width = Inf)
 write_csv(home_away_tests, "output/home_away_tests.csv")
 
 message("Home vs. away analysis complete. Figures saved to ", fig_dir)
+
+# MONTHLY HOME VS. AWAY
+
+# March games are grouped with April and October games with September,
+# since only a few games fall in those months.
+month_levels <- c("Apr", "May", "Jun", "Jul", "Aug", "Sep")
+add_month <- function(df) {
+  df %>% mutate(month = lubridate::month(as.Date(game_date)),
+                month = factor(month.abb[pmin(pmax(month, 4), 9)], levels = month_levels))}
+
+pa_month <- add_month(pa)
+bip_month <- add_month(bip)
+carry_month <- add_month(carry)
+
+# Rate (x out of n) or mean of a numeric column, by month and home/away
+monthly_rate <- function(df, success, label) {
+  df %>% group_by(month, batting_context) %>%
+    summarise(x = sum({{ success }}), n = n(), .groups = "drop") %>%
+    add_rate_ci() %>% mutate(metric = label)}
+
+monthly_mean <- function(df, var, label) {
+  df %>% group_by(month, batting_context) %>%
+    summarise(n = n(), rate = mean({{ var }}), se = sd({{ var }}) / sqrt(n), .groups = "drop") %>%
+    mutate(lo = rate - 1.96 * se, hi = rate + 1.96 * se, metric = label)}
+
+monthly_plot <- function(df, title, percent = TRUE) {
+  p <- ggplot(df, aes(x = month, y = rate, color = batting_context, group = batting_context)) +
+    geom_line(position = position_dodge(0.3)) +
+    geom_pointrange(aes(ymin = lo, ymax = hi), position = position_dodge(0.3)) +
+    facet_wrap(~ metric, ncol = 2, scales = "free_y") +
+    scale_color_manual(values = context_colors) +
+    labs(title = title, x = "Month", y = NULL, color = "Batting")
+  if (percent) p <- p + scale_y_continuous(labels = scales::label_percent(accuracy = 0.1))
+  p}
+
+# Plate appearance outcomes and hard-hit rate by month
+monthly_rates <- bind_rows(
+  monthly_rate(pa_month, is_k, "Strikeout rate"),
+  monthly_rate(pa_month, outcome == "Walk", "Walk rate"),
+  monthly_rate(pa_month, outcome == "Home run", "Home run rate"),
+  monthly_rate(filter(bip_month, !is.na(launch_speed)), launch_speed >= 95,
+               "Hard-hit rate (95+ mph)"))
+save_plot(monthly_plot(monthly_rates, "Batter Outcomes by Month: Home vs. Away"),
+          "monthly_outcomes", width = 10, height = 7)
+
+# wOBA and contact-adjusted distance by month. Distance residuals show
+# whether balls carry farther than expected as the weather warms.
+woba_month <- pa_month %>% filter(woba_denom == 1, !is.na(woba_value))
+monthly_means <- bind_rows(
+  monthly_mean(woba_month, woba_value, "wOBA"),
+  monthly_mean(carry_month, dist_resid, "Contact-adjusted distance (ft)"))
+save_plot(monthly_plot(monthly_means, "wOBA and Ball Carry by Month: Home vs. Away",
+                       percent = FALSE), "monthly_woba_carry", width = 10, height = 4.5)
+
+# Home-field advantage by month: home wOBA minus away wOBA
+p_woba_gap <- monthly_mean(woba_month, woba_value, "wOBA") %>%
+  select(month, batting_context, rate, se) %>%
+  pivot_wider(names_from = batting_context, values_from = c(rate, se)) %>%
+  mutate(gap = rate_Home - rate_Away, gap_se = sqrt(se_Home^2 + se_Away^2)) %>%
+  ggplot(aes(x = month, y = gap, fill = gap > 0)) +
+  geom_col(show.legend = FALSE) +
+  geom_errorbar(aes(ymin = gap - 1.96 * gap_se, ymax = gap + 1.96 * gap_se), width = 0.25) +
+  geom_hline(yintercept = 0) +
+  scale_fill_manual(values = c(`TRUE` = "#1B6CA8", `FALSE` = "#D1495B")) +
+  labs(title = "Home-Minus-Away wOBA by Month", x = "Month", y = "wOBA Gap (Home - Away)")
+save_plot(p_woba_gap, "monthly_woba_gap")
