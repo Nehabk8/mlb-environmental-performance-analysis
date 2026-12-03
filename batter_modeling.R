@@ -105,13 +105,13 @@ batters
 #explore output 
 ggplot(batters, aes(x=woba)) +
   geom_histogram(binwidth=0.005) +
-  labs(x="wOBA") +
+  labs(title="Distribution of wOBA", x="wOBA") +
   theme_minimal()
 
 # wOBA by season
 ggplot(batters, aes(x=season, y=woba)) +
   geom_boxplot() +
-  labs(x="Season", y="wOBA") +
+  labs(title="wOBA by Season", x="Season", y="wOBA") +
   theme_minimal()
 
 # check relationships 
@@ -119,35 +119,35 @@ ggplot(batters, aes(x=avg_exit_velo, y=woba)) +
   geom_point(alpha=0.2) +
   geom_smooth() +
   geom_smooth(method="lm", color="red") +
-  labs(x="Average Exit Velocity (mph)", y="wOBA") +
+  labs(title="wOBA and Average Exit Velocity", x="Average Exit Velocity (mph)", y="wOBA") +
   theme_minimal()
 
 ggplot(batters, aes(x=avg_launch_angle, y=woba)) +
   geom_point(alpha=0.2) +
   geom_smooth() +
   geom_smooth(method="lm", color="red") +
-  labs(x="Average Launch Angle (deg)", y="wOBA") +
+  labs(title="wOBA and Average Launch Angle", x="Average Launch Angle (deg)", y="wOBA") +
   theme_minimal()
 
 ggplot(batters, aes(x=barrel, y=woba)) +
   geom_point(alpha=0.2) +
   geom_smooth() +
   geom_smooth(method="lm", color="red") +
-  labs(x="Barrel Rate", y="wOBA") +
+  labs(title="wOBA and Barrel Rate", x="Barrel Rate", y="wOBA") +
   theme_minimal()
 
 ggplot(batters, aes(x=chase, y=woba)) +
   geom_point(alpha=0.2) +
   geom_smooth() +
   geom_smooth(method="lm", color="red") +
-  labs(x="Chase Rate", y="wOBA") +
+  labs(title="wOBA and Chase Rate", x="Chase Rate", y="wOBA") +
   theme_minimal()
 
 ggplot(batters, aes(x=reliever_share, y=woba)) +
   geom_point(alpha=0.2) +
   geom_smooth() +
   geom_smooth(method="lm", color="red") +
-  labs(x="Share of PAs Against Relievers", y="wOBA") +
+  labs(title="wOBA and Share of PAs Against Relievers", x="Share of PAs Against Relievers", y="wOBA") +
   theme_minimal()
 
 # candidate models 
@@ -255,7 +255,7 @@ step_model <- tibble(index=seq_along(model),
 ggplot(step_model, aes(y=RMSE)) +
   geom_point(aes(x=variable)) +
   geom_line(aes(x=index)) +
-  labs(title="Stepwise model selection", x="Variable Added") +
+  labs(title="Stepwise Model Selection", x="Variable Added") +
   theme_minimal() +
   theme(axis.text.x=element_text(angle=45, hjust=1))
 
@@ -315,7 +315,7 @@ batters_part$test |>
   ggplot(aes(x=pred, y=woba)) +
   geom_point(alpha=0.3) +
   geom_abline(color="red") +
-  labs(x="Predicted wOBA", y="Observed wOBA") +
+  labs(title="Predicted vs. Observed wOBA", x="Predicted wOBA", y="Observed wOBA") +
   theme_minimal()
 
 # MODEL DIAGNOSTICS
@@ -326,7 +326,7 @@ batters_train |>
   ggplot(aes(x=pred, y=resid)) +
   geom_point(alpha=0.2) +
   geom_hline(yintercept=0, color="red") +
-  labs(x="Predicted wOBA", y="Residuals") +
+  labs(title="Residuals vs. Predicted wOBA", x="Predicted wOBA", y="Residuals") +
   theme_minimal()
 
 # Residuals versus plate appearances
@@ -337,7 +337,7 @@ batters_train |>
   ggplot(aes(x=pa, y=resid)) +
   geom_point(alpha=0.2) +
   geom_hline(yintercept=0, color="red") +
-  labs(x="Plate Appearances", y="Residuals") +
+  labs(title="Residuals vs. Plate Appearances", x="Plate Appearances", y="Residuals") +
   theme_minimal()
 
 # Normality of residuals
@@ -346,13 +346,14 @@ batters_train |>
   ggplot(aes(sample=resid)) +
   geom_qq() +
   geom_qq_line(color="red") +
+  labs(title="Normal Q-Q Plot of Residuals") +
   theme_minimal()
 
 batters_train |>
   add_residuals(fit_final, "resid") |>
   ggplot(aes(x=resid)) +
   geom_histogram(bins=60) +
-  labs(x="Residuals") +
+  labs(title="Distribution of Residuals", x="Residuals") +
   theme_minimal()
 
 # Residuals and candidate predictors
@@ -360,14 +361,14 @@ batters_train |>
   add_residuals(fit_final, "resid") |>
   ggplot(aes(x=season, y=resid)) +
   geom_boxplot() +
-  labs(x="Season", y="Residuals") +
+  labs(title="Residuals by Season", x="Season", y="Residuals") +
   theme_minimal()
 
 batters_train |>
   add_residuals(fit_final, "resid") |>
   ggplot(aes(x=batting_context, y=resid)) +
   geom_boxplot() +
-  labs(x="Batting", y="Residuals") +
+  labs(title="Residuals by Home and Away", x="Batting", y="Residuals") +
   theme_minimal()
 
 #big takeaway:
@@ -387,7 +388,7 @@ y_lims <- range(c(home_compare$woba_centered, home_compare$resid))
 ggplot(home_compare, aes(x=batting_context, y=woba_centered)) +
   geom_boxplot() +
   coord_cartesian(ylim=y_lims) +
-  labs(title="wOBA: Home vs. Away", x="Batting", y="wOBA vs. Average") +
+  labs(title="wOBA by Home and Away", x="Batting", y="wOBA vs. Average") +
   theme_minimal()
 
 # after -> residuals once contact quality and swing decisions are accounted for
@@ -409,7 +410,7 @@ batters |>
   facet_wrap(~ metric, scales="free_y") +
   scale_fill_manual(values=c(Home="#1B6CA8", Away="#D1495B")) +
   scale_y_continuous(labels=scales::label_percent()) +
-  labs(title="Swing Decisions: Home vs. Away", x=NULL, y="Rate", fill="Batting") +
+  labs(title="Swing Decisions by Home and Away", x=NULL, y="Rate", fill="Batting") +
   theme_minimal()
 
 # does the same batted ball travel farther in some parks / months?
@@ -522,7 +523,7 @@ bb_train |>
   ggplot(aes(x=pred, y=resid)) +
   geom_point(alpha=0.1) +
   geom_hline(yintercept=0, color="red") +
-  labs(x="Predicted Distance (ft)", y="Residuals") +
+  labs(title="Residuals vs. Predicted Distance", x="Predicted Distance (ft)", y="Residuals") +
   theme_minimal()
 
 # Strikeout rate by ballpark 
