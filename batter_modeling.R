@@ -1,14 +1,5 @@
 # Script: batter_modeling.R
 
-# INTRODUCTION
-# The EDA showed that home batters strike out less, walk more, and have a
-# higher wOBA than away batters, and that batter outcomes shift with the
-# inning, the pitcher faced, and the month.
-# Here we model batter performance with linear regression. The question is
-# whether batting at home is still associated with better performance once we
-# account for how well the batter makes contact, their plate discipline, and
-# the game environment they hit in.
-
 # load libraries 
 library(tidyverse)
 library(modelr)
