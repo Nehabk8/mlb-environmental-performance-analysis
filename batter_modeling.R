@@ -117,12 +117,6 @@ ggplot(batters, aes(x=woba)) +
   labs(x="wOBA") +
   theme_minimal()
 
-# wOBA by home and away
-ggplot(batters, aes(x=batting_context, y=woba)) +
-  geom_boxplot() +
-  labs(x="Batting", y="wOBA") +
-  theme_minimal()
-
 # wOBA by season
 ggplot(batters, aes(x=season, y=woba)) +
   geom_boxplot() +
@@ -189,7 +183,6 @@ fit5 <- lm(f5, data=batters)
 bind_rows(glance(fit1), glance(fit2), glance(fit3), glance(fit4), glance(fit5)) |>
   mutate(model=c("fit1", "fit2", "fit3", "fit4", "fit5")) |>
   select(model, r.squared, adj.r.squared, AIC, BIC)
-
 
 # partitioning the dataset
 # partition batters (not rows) 
@@ -381,203 +374,9 @@ batters_train |>
 
 batters_train |>
   add_residuals(fit_final, "resid") |>
-  ggplot(aes(x=stand, y=resid)) +
-  geom_boxplot() +
-  labs(x="Batter Handedness", y="Residuals") +
-  theme_minimal()
-
-batters_train |>
-  add_residuals(fit_final, "resid") |>
   ggplot(aes(x=batting_context, y=resid)) +
   geom_boxplot() +
   labs(x="Batting", y="Residuals") +
-  theme_minimal()
-
-# SWING-LEVEL FATIGUE MODEL
-# the season-level model averages out game-to-game changes like rest and
-# inning, so here each row is one swing
-# response is bat speed compared to the batter's own season average, so the
-# model compares each swing to that batter's normal
-
-# pull swing data in (only seasons with bat tracking)
-swing_file <- "data/processed/swing_model.rds"
-
-summarise_swings <- function(f) {
-  d <- readRDS(f)
-  if (!"bat_speed" %in% names(d) || all(is.na(d$bat_speed))) return(NULL)
-  if (!"batter_days_since_prev_game" %in% names(d)) d$batter_days_since_prev_game <- NA_real_
-  
-  starters <- d |>
-    arrange(game_pk, inning_topbot, at_bat_number, pitch_number) |>
-    distinct(game_pk, inning_topbot, .keep_all=TRUE) |>
-    select(game_pk, inning_topbot, starter=pitcher)
-  
-  d |>
-    left_join(starters, by=c("game_pk", "inning_topbot")) |>
-    group_by(game_pk, batter) |>
-    mutate(pa_number = dense_rank(at_bat_number)) |>
-    ungroup() |>
-    filter(!is.na(bat_speed), bat_speed >= 50) |>
-    transmute(game_year = as.integer(game_year),
-              game_date = as.Date(game_date),
-              batter,
-              bat_speed,
-              launch_speed = if_else(as.character(type) == "X", launch_speed, NA_real_),
-              batting_context = if_else(inning_topbot == "Top", "Away", "Home"),
-              facing = if_else(pitcher == starter, "Starter", "Reliever"),
-              pa_number,
-              two_strikes = strikes == 2,
-              in_zone = as.integer(zone) %in% 1:9,
-              rest_days = batter_days_since_prev_game)
-}
-
-if (file.exists(swing_file)) {
-  swing_raw <- readRDS(swing_file)
-} else {
-  processed_files <- sort(list.files("data/processed",
-                                     pattern="^statcast_clean_202[1-5]\\.rds$",
-                                     full.names=TRUE))
-  swing_raw <- map(processed_files, summarise_swings) |> compact() |> bind_rows()
-  saveRDS(swing_raw, swing_file)
-}
-
-# bat speed under 50 mph is mostly bunts and checked swings (dropped above)
-# keep batter-seasons with 200+ swings and rest of 10 days or less
-# rest reference level is 1 day (normal schedule)
-# march grouped with april, october grouped with september
-swings <- swing_raw |>
-  filter(!is.na(rest_days), rest_days <= 10) |>
-  group_by(batter, game_year) |>
-  filter(n() >= 200) |>
-  mutate(bat_speed_dev = bat_speed - mean(bat_speed)) |>
-  ungroup() |>
-  mutate(rest = case_when(rest_days == 0 ~ "0",
-                          rest_days == 1 ~ "1",
-                          rest_days == 2 ~ "2",
-                          TRUE ~ "3+"),
-         rest = factor(rest, levels=c("1", "0", "2", "3+")),
-         pa_number = factor(pmin(pa_number, 5), levels=1:5,
-                            labels=c("1", "2", "3", "4", "5+")),
-         facing = factor(facing, levels=c("Starter", "Reliever")),
-         batting_context = factor(batting_context, levels=c("Away", "Home")),
-         month = factor(month.abb[pmin(pmax(lubridate::month(game_date), 4), 9)],
-                        levels=month.abb[4:9]))
-
-#view swings 
-swings
-
-#explore output 
-ggplot(swings, aes(x=bat_speed_dev)) +
-  geom_histogram(binwidth=0.5) +
-  labs(x="Bat Speed vs. Batter Average (mph)") +
-  theme_minimal()
-
-# candidate models 
-# g1 controls for the swing situation (two strikes, pitch location)
-# g2 adds fatigue, g3 adds game environment
-g0 <- bat_speed_dev ~ 1
-g1 <- bat_speed_dev ~ two_strikes + in_zone
-g2 <- bat_speed_dev ~ two_strikes + in_zone + rest + pa_number
-g3 <- bat_speed_dev ~ two_strikes + in_zone + rest + pa_number +
-  facing + batting_context + month
-
-# partition batters (not rows)
-set.seed(4)
-swing_ids <- tibble(batter=unique(swings$batter))
-
-swing_part <- resample_partition(swing_ids,
-                                 p=c(train=0.6,
-                                     valid=0.2,
-                                     test=0.2))
-
-swings_part <- list(
-  train = swings |> semi_join(as.data.frame(swing_part$train), by="batter"),
-  valid = swings |> semi_join(as.data.frame(swing_part$valid), by="batter"),
-  test = swings |> semi_join(as.data.frame(swing_part$test), by="batter"))
-
-map_int(swings_part, nrow)
-
-# Training
-fit_s0 <- lm(g0, data=swings_part$train)
-fit_s1 <- lm(g1, data=swings_part$train)
-fit_s2 <- lm(g2, data=swings_part$train)
-fit_s3 <- lm(g3, data=swings_part$train)
-
-# Validation
-rmse(fit_s0, swings_part$valid) # intercept only
-rmse(fit_s1, swings_part$valid) # swing situation
-rmse(fit_s2, swings_part$valid) # + fatigue
-rmse(fit_s3, swings_part$valid) # + game environment
-
-# final swing model
-# r-squared will be small since most swing-to-swing variation is noise
-# we care about the size and direction of the fatigue coefficients
-swings_train <- bind_rows(swings_part$train, swings_part$valid)
-fit_swing <- lm(g3, data=swings_train)
-
-rmse(fit_swing, swings_part$test)
-mae(fit_swing, swings_part$test)
-
-summary(fit_swing)
-
-tidy(fit_swing, conf.int=TRUE)
-
-# coefficient plot
-# each point is the change in bat speed (mph) compared to the reference level
-# (1 day rest, 1st PA, starter, away, april), holding the rest constant
-tidy(fit_swing, conf.int=TRUE) |>
-  filter(term != "(Intercept)") |>
-  ggplot(aes(x=estimate, y=reorder(term, estimate))) +
-  geom_vline(xintercept=0, color="red") +
-  geom_pointrange(aes(xmin=conf.low, xmax=conf.high)) +
-  labs(x="Change in Bat Speed (mph)", y=NULL) +
-  theme_minimal()
-
-# MODEL DIAGNOSTICS
-# random sample of swings for plotting
-set.seed(5)
-swing_sample <- swings_train |>
-  slice_sample(n=20000) |>
-  add_predictions(fit_swing) |>
-  add_residuals(fit_swing, "resid")
-
-# Residuals versus fitted values
-ggplot(swing_sample, aes(x=pred, y=resid)) +
-  geom_point(alpha=0.1) +
-  geom_hline(yintercept=0, color="red") +
-  labs(x="Predicted Bat Speed Difference (mph)", y="Residuals") +
-  theme_minimal()
-
-# Normality of residuals
-ggplot(swing_sample, aes(sample=resid)) +
-  geom_qq() +
-  geom_qq_line(color="red") +
-  theme_minimal()
-
-ggplot(swing_sample, aes(x=resid)) +
-  geom_histogram(bins=60) +
-  labs(x="Residuals") +
-  theme_minimal()
-
-# same predictors on balls in play, with exit velocity compared to the batter's own season average
-contact <- swings |>
-  filter(!is.na(launch_speed)) |>
-  group_by(batter, game_year) |>
-  mutate(ev_dev = launch_speed - mean(launch_speed)) |>
-  ungroup()
-
-fit_ev <- lm(update(g3, ev_dev ~ .), data=contact)
-
-tidy(fit_ev, conf.int=TRUE)
-
-# residual boxplot by sitauation 
-swing_sample |>
-  mutate(situation = paste(if_else(two_strikes, "2 strikes", "0-1 strikes"),
-                           if_else(in_zone, "in zone", "out of zone"), sep=", ")) |>
-  ggplot(aes(x=situation, y=resid)) +
-  geom_boxplot() +
-  geom_hline(yintercept=0, color="red") +
-  labs(x=NULL, y="Residuals") +
   theme_minimal()
 
 #big takeaway:
@@ -608,20 +407,237 @@ ggplot(home_compare, aes(x=batting_context, y=resid)) +
        x="Batting", y="wOBA vs. Expected") +
   theme_minimal()
 
+# swing decisions: home vs away
+batters |>
+  select(batting_context, chase, zone_swing, whiff) |>
+  pivot_longer(c(chase, zone_swing, whiff), names_to="metric", values_to="rate") |>
+  mutate(metric = recode(metric, chase="Chase Rate", zone_swing="Zone Swing Rate",
+                         whiff="Whiff Rate")) |>
+  ggplot(aes(x=batting_context, y=rate, fill=batting_context)) +
+  geom_boxplot() +
+  facet_wrap(~ metric, scales="free_y") +
+  scale_fill_manual(values=c(Home="#1B6CA8", Away="#D1495B")) +
+  scale_y_continuous(labels=scales::label_percent()) +
+  labs(title="Swing Decisions: Home vs. Away", x=NULL, y="Rate", fill="Batting") +
+  theme_minimal()
+
+# does the same batted ball travel farther in some parks / months?
+# controls for how the ball was hit (exit velo, launch angle), then adds ballpark and month
+
+# pull batted-ball data in (fly balls and line drives, 10-50 deg launch angle)
+bb_file <- "data/processed/batted_ball_model.rds"
+
+summarise_batted_balls <- function(f) {
+  readRDS(f) |>
+    filter(as.character(type) == "X", bb_type %in% c("fly_ball", "line_drive")) |>
+    transmute(game_year = as.integer(game_year),
+              game_date = as.Date(game_date),
+              home_team = as.character(home_team),
+              launch_speed, launch_angle, hit_distance_sc) |>
+    filter(!is.na(launch_speed), !is.na(launch_angle), !is.na(hit_distance_sc),
+           between(launch_angle, 10, 50))
+}
+
+if (file.exists(bb_file)) {
+  bb_raw <- readRDS(bb_file)
+} else {
+  processed_files <- sort(list.files("data/processed",
+                                     pattern="^statcast_clean_202[1-5]\\.rds$",
+                                     full.names=TRUE))
+  bb_raw <- map_dfr(processed_files, summarise_batted_balls)
+  saveRDS(bb_raw, bb_file)
+}
+
+# march grouped with april, october grouped with september
+# OAK (Oakland) and ATH (Sacramento, 2025) are different parks, so kept separate
+batted_balls <- bb_raw |>
+  mutate(season = as.character(game_year),
+         home_team = factor(home_team),
+         month = factor(month.abb[pmin(pmax(lubridate::month(game_date), 4), 9)],
+                        levels=month.abb[4:9]))
+
+#view batted balls
+batted_balls
+
+# candidate models
+# launch angle is curved (distance peaks around 25-30 deg), so it gets a polynomial
+h0 <- hit_distance_sc ~ 1
+h1 <- hit_distance_sc ~ launch_speed + poly(launch_angle, 3)
+h2 <- hit_distance_sc ~ launch_speed + poly(launch_angle, 3) + season
+h3 <- hit_distance_sc ~ launch_speed + poly(launch_angle, 3) + season + home_team
+h4 <- hit_distance_sc ~ launch_speed + poly(launch_angle, 3) + season + home_team + month
+
+# partition
+set.seed(6)
+bb_part <- resample_partition(batted_balls,
+                              p=c(train=0.6,
+                                  valid=0.2,
+                                  test=0.2))
+
+# Training
+fit_h0 <- lm(h0, data=bb_part$train)
+fit_h1 <- lm(h1, data=bb_part$train)
+fit_h2 <- lm(h2, data=bb_part$train)
+fit_h3 <- lm(h3, data=bb_part$train)
+fit_h4 <- lm(h4, data=bb_part$train)
+
+# Validation
+rmse(fit_h0, bb_part$valid) # intercept only
+rmse(fit_h1, bb_part$valid) # how the ball was hit
+rmse(fit_h2, bb_part$valid) # + season
+rmse(fit_h3, bb_part$valid) # + ballpark
+rmse(fit_h4, bb_part$valid) # + month
+
+# final carry model
+bb_train <- bind_rows(as.data.frame(bb_part$train), as.data.frame(bb_part$valid))
+fit_carry <- lm(h4, data=bb_train)
+
+rmse(fit_carry, bb_part$test)
+mae(fit_carry, bb_part$test)
+
+summary(fit_carry)                  
+tidy(fit_carry, conf.int=TRUE)      
+
+# ballpark effects -> extra feet compared to the average park, same exit velo and launch angle
+park_effects <- tidy(fit_carry) |>
+  filter(str_detect(term, "^home_team")) |>
+  transmute(park = str_remove(term, "home_team"), estimate) |>
+  add_row(park = levels(batted_balls$home_team)[1], estimate = 0) |>
+  mutate(estimate = estimate - mean(estimate))
+
+ggplot(park_effects, aes(x=reorder(park, estimate), y=estimate)) +
+  geom_col() +
+  coord_flip() +
+  labs(title="Ball Carry by Ballpark", x="Ballpark",
+       y="Extra Distance vs. Average Park (ft)") +
+  theme_minimal()
+
+# month effects -> extra feet compared to april
+tidy(fit_carry, conf.int=TRUE) |>
+  filter(str_detect(term, "^month")) |>
+  mutate(month = factor(str_remove(term, "month"), levels=month.abb[5:9])) |>
+  ggplot(aes(x=month, y=estimate)) +
+  geom_col() +
+  labs(title="Ball Carry by Month", x="Month",
+       y="Extra Distance vs. April (ft)") +
+  theme_minimal()
+
+# residuals versus fitted
+set.seed(7)
+bb_train |>
+  slice_sample(n=20000) |>
+  add_predictions(fit_carry) |>
+  add_residuals(fit_carry, "resid") |>
+  ggplot(aes(x=pred, y=resid)) +
+  geom_point(alpha=0.1) +
+  geom_hline(yintercept=0, color="red") +
+  labs(x="Predicted Distance (ft)", y="Residuals") +
+  theme_minimal()
+
+# Strikeout rate by ballpark 
+
+k_file <- "data/processed/pa_k_model.rds"
+
+summarise_pas <- function(f) {
+  readRDS(f) |>
+    mutate(events = na_if(as.character(events), "")) |>
+    filter(!is.na(events), !str_detect(events, non_pa_pattern)) |>
+    transmute(game_year = as.integer(game_year),
+              game_date = as.Date(game_date),
+              home_team = as.character(home_team),
+              batter, pitcher,
+              is_k = as.integer(events %in% c("strikeout", "strikeout_double_play")))
+}
+
+if (file.exists(k_file)) {
+  k_raw <- readRDS(k_file)
+} else {
+  processed_files <- sort(list.files("data/processed",
+                                     pattern="^statcast_clean_202[1-5]\\.rds$",
+                                     full.names=TRUE))
+  k_raw <- map_dfr(processed_files, summarise_pas)
+  saveRDS(k_raw, k_file)
+}
+
+# batter and pitcher season k rates, leaving out the current pa
+# keep batters and pitchers with 100+ pas in the season
+pas <- k_raw |>
+  group_by(batter, game_year) |>
+  mutate(batter_k = (sum(is_k) - is_k) / (n() - 1), batter_pa = n()) |>
+  group_by(pitcher, game_year) |>
+  mutate(pitcher_k = (sum(is_k) - is_k) / (n() - 1), pitcher_pa = n()) |>
+  ungroup() |>
+  filter(batter_pa >= 100, pitcher_pa >= 100) |>
+  mutate(season = as.character(game_year),
+         home_team = factor(home_team),
+         month = factor(month.abb[pmin(pmax(lubridate::month(game_date), 4), 9)],
+                        levels=month.abb[4:9]))
+
+#view pas
+pas
+
+# candidate models
+k0 <- is_k ~ 1
+k1 <- is_k ~ batter_k + pitcher_k
+k2 <- is_k ~ batter_k + pitcher_k + season
+k3 <- is_k ~ batter_k + pitcher_k + season + home_team
+k4 <- is_k ~ batter_k + pitcher_k + season + home_team + month
+
+# partition
+set.seed(8)
+k_part <- resample_partition(pas, p=c(train=0.6, valid=0.2, test=0.2))
+
+# Training
+fit_k0 <- lm(k0, data=k_part$train)
+fit_k1 <- lm(k1, data=k_part$train)
+fit_k2 <- lm(k2, data=k_part$train)
+fit_k3 <- lm(k3, data=k_part$train)
+fit_k4 <- lm(k4, data=k_part$train)
+
+# Validation
+rmse(fit_k0, k_part$valid) # intercept only
+rmse(fit_k1, k_part$valid) # batter and pitcher skill
+rmse(fit_k2, k_part$valid) # + season
+rmse(fit_k3, k_part$valid) # + ballpark
+rmse(fit_k4, k_part$valid) # + month
+
+# final strikeout model
+k_train <- bind_rows(as.data.frame(k_part$train), as.data.frame(k_part$valid))
+fit_k <- lm(k4, data=k_train)
+
+summary(fit_k)
+tidy(fit_k, conf.int=TRUE)
+
+# ballpark effects -> strikeout percentage points vs the average park
+k_park <- tidy(fit_k) |>
+  filter(str_detect(term, "^home_team")) |>
+  transmute(park = str_remove(term, "home_team"), estimate) |>
+  add_row(park = levels(pas$home_team)[1], estimate = 0) |>
+  mutate(estimate = (estimate - mean(estimate)) * 100)
+
+ggplot(k_park, aes(x=reorder(park, estimate), y=estimate)) +
+  geom_col() +
+  coord_flip() +
+  labs(title="Strikeout Rate by Ballpark", x="Ballpark",
+       y="Strikeout Rate vs. Average Park (percentage points)") +
+  theme_minimal()
+
 # print results
 bind_rows(
   glance(fit_final) |>
-    mutate(model = "Season wOBA",
-           cv_rmse = do_batter_cv(f_step),
+    mutate(model = "Season wOBA (home/away)",
            test_rmse = rmse(fit_final, batters_part$test),
            test_mae = mae(fit_final, batters_part$test),
            baseline_rmse = rmse(fit_t0, batters_part$test)),
-  glance(fit_swing) |>
-    mutate(model = "Swing bat speed",
-           cv_rmse = NA_real_,
-           test_rmse = rmse(fit_swing, swings_part$test),
-           test_mae = mae(fit_swing, swings_part$test),
-           baseline_rmse = rmse(fit_s0, swings_part$test))) |>
-  select(model, r.squared, adj.r.squared, AIC, BIC,
-         cv_rmse, test_rmse, test_mae, baseline_rmse) |>
+  glance(fit_carry) |>
+    mutate(model = "Ball carry (ballpark, month)",
+           test_rmse = rmse(fit_carry, bb_part$test),
+           test_mae = mae(fit_carry, bb_part$test),
+           baseline_rmse = rmse(fit_h0, bb_part$test)),
+  glance(fit_k) |>
+    mutate(model = "Strikeouts (ballpark, month)",
+           test_rmse = rmse(fit_k, k_part$test),
+           test_mae = mae(fit_k, k_part$test),
+           baseline_rmse = rmse(fit_k0, k_part$test))) |>
+  select(model, r.squared, adj.r.squared, test_rmse, test_mae, baseline_rmse) |>
   print(width=Inf)
