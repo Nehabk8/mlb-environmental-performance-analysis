@@ -190,6 +190,10 @@ bind_rows(glance(fit1), glance(fit2), glance(fit3), glance(fit4), glance(fit5)) 
   print() |>
   write_csv("outputs/woba_model_comparison.csv")
 
+bind_rows(tidy(fit3), tidy(fit4)) |>
+  filter(term == "batting_contextHome") |>
+  mutate(model = c("+ contact", "+ contact + swing decisions"))
+
 # partitioning the dataset
 # partition batters (not rows) 
 set.seed(2)
