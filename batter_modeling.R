@@ -714,3 +714,9 @@ bind_rows(
   select(model, r.squared, adj.r.squared, test_rmse, test_mae, baseline_rmse) |>
   print(width=Inf) |>
   write_csv("outputs/model_summary.csv")
+
+# grabbing AUC values for report
+k_test |>
+  summarise(brier = mean((is_k - pred)^2),
+            baseline_brier = mean((is_k - mean(k_train$is_k))^2),
+            auc = (mean(rank(pred)[is_k == 1]) - (sum(is_k) + 1) / 2) / sum(is_k == 0))
